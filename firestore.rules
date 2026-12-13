@@ -1,0 +1,59 @@
+rules_version = '2';
+// Luật bảo mật kho dữ liệu QLTCCG (Firebase Firestore)
+// - Chưa đăng nhập: chỉ tra được tài khoản theo mã (để đăng nhập) và gửi yêu cầu quên PIN.
+// - Nhân sự đang làm (đã có PIN): đọc toàn bộ, ghi dữ liệu nhập liệu hằng ngày.
+// - Quản lý: ghi thêm nhân sự, lệnh điều động, giá, duyệt, chốt sổ, mã PIN.
+// - Mã quản lý đầu tiên (BOOT) tự tạo PIN và nạp dữ liệu khi kho còn trống (chưa có meta/init).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function BOOT() { return '227822'; }
+    function p(c, id) { return /databases/$(database)/documents/$(c)/$(id); }
+    function signedIn() { return request.auth != null; }
+    function hasAcct() { return signedIn() && exists(p('accounts', request.auth.uid)); }
+    function myCode() { return get(p('accounts', request.auth.uid)).data.code; }
+    function current() { return hasAcct() && get(p('logins', myCode())).data.uid == request.auth.uid; }
+    function staffMe() { return get(p('staff', myCode())).data; }
+    function empty() { return !exists(p('meta', 'init')); }
+    function bootMgr() { return current() && myCode() == BOOT() && empty(); }
+    function member() { return (current() && exists(p('staff', myCode())) && staffMe().get('active', true) != false) || bootMgr(); }
+    function manager() { return (member() && exists(p('staff', myCode())) && staffMe().role == 'manager') || bootMgr(); }
+    function mgrCols() { return ['staff', 'orders', 'meta', 'decisions', 'prices', 'audit', 'closings', 'seals']; }
+    function memberCols() { return ['sites', 'machines', 'logs', 'fuels', 'moves', 'supplies', 'parts', 'leaves', 'faults', 'requests', 'stockReqs', 'repairs', 'maint', 'notes', 'others', 'photos']; }
+
+    // Tài khoản đăng nhập theo mã nhân viên: uid đang dùng + email nội bộ
+    match /logins/{code} {
+      allow get: if true;
+      allow list: if member();
+      allow create: if manager()
+        || (signedIn() && code == BOOT() && empty()
+            && request.resource.data.uid == request.auth.uid
+            && getAfter(p('accounts', request.auth.uid)).data.code == code);
+      allow update, delete: if manager();
+    }
+    match /accounts/{uid} {
+      allow get: if signedIn() && (uid == request.auth.uid || manager());
+      allow list: if manager();
+      allow create: if manager()
+        || (signedIn() && uid == request.auth.uid && empty()
+            && request.resource.data.code == BOOT()
+            && !exists(p('logins', BOOT()))
+            && getAfter(p('logins', BOOT())).data.uid == uid);
+      allow update, delete: if manager();
+    }
+    // Yêu cầu quên PIN: ai cũng gửi được, chỉ quản lý xem và xóa
+    match /pinReqs/{id} {
+      allow read, delete: if manager();
+      allow create, update: if request.resource.data.kind == 'forgot'
+        && request.resource.data.code is string
+        && request.resource.data.code.size() <= 20
+        && id == 'fg-' + request.resource.data.code
+        && request.resource.data.keys().hasOnly(['kind', 'code', 'name', 'at'])
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('name', '').size() <= 60;
+    }
+    match /{col}/{id} {
+      allow read: if (col in mgrCols() || col in memberCols()) && member();
+      allow write: if (col in mgrCols() && manager()) || (col in memberCols() && member());
+    }
+  }
+}

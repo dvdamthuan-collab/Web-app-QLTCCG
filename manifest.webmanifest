@@ -1,0 +1,10 @@
+{
+  "name": "QLTCCG - Quản lý đội xe máy thi công",
+  "short_name": "QLTCCG",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1B7A3D",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
